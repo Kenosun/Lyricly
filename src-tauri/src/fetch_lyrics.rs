@@ -77,31 +77,37 @@ pub async fn fetch_lyrics(
         ..Default::default()
     };
 
+    let max_deviations = [Some(0.0), Some(0.1), Some(0.25), Some(0.5), Some(1.0), None];
+
     if track.has_richsync {
-        if let Ok(rs) = client
-            .track_richsync(commontrack_id.clone(), Some(duration_secs), Some(1.0))
-            .await
-        {
-            lyrics_res.synced_lyrics = Some(rs.richsync_body);
-            lyrics_res.synced = true;
-            lyrics_res.richsynced = true;
-            return Ok(Some(lyrics_res));
+        for max_deviation in max_deviations {
+            if let Ok(rs) = client
+                .track_richsync(commontrack_id.clone(), Some(duration_secs), max_deviation)
+                .await
+            {
+                lyrics_res.synced_lyrics = Some(rs.richsync_body);
+                lyrics_res.synced = true;
+                lyrics_res.richsynced = true;
+                return Ok(Some(lyrics_res));
+            }
         }
     }
 
     if track.has_subtitles {
-        if let Ok(sub) = client
-            .track_subtitle(
-                commontrack_id.clone(),
-                SubtitleFormat::Json,
-                Some(duration_secs),
-                Some(1.0),
-            )
-            .await
-        {
-            lyrics_res.synced_lyrics = Some(sub.subtitle_body);
-            lyrics_res.synced = true;
-            return Ok(Some(lyrics_res));
+        for max_deviation in max_deviations {
+            if let Ok(sub) = client
+                .track_subtitle(
+                    commontrack_id.clone(),
+                    SubtitleFormat::Json,
+                    Some(duration_secs),
+                    max_deviation,
+                )
+                .await
+            {
+                lyrics_res.synced_lyrics = Some(sub.subtitle_body);
+                lyrics_res.synced = true;
+                return Ok(Some(lyrics_res));
+            }
         }
     }
 

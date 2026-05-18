@@ -68,10 +68,10 @@ function App() {
 
     const { h, s } = result.hsl();
     const docStyle = document.documentElement.style;
-    docStyle.setProperty("--bg", `hsl(${h}, ${s}%, 20%)`);
+    docStyle.setProperty("--bg", `hsl(${h}, ${s}%, 25%)`);
     docStyle.setProperty("--text-primary", `hsl(${h}, ${s}%, 90%)`);
     docStyle.setProperty("--text-secondary", `hsl(${h}, ${s}%, 70%)`);
-    docStyle.setProperty("--text-muted", `hsl(${h}, ${s}%, 50%)`);
+    docStyle.setProperty("--text-muted", `hsl(${h}, ${s}%, 65%)`);
     docStyle.setProperty("--accent", `hsl(${h}, ${s}%, 90%)`);
   };
 
