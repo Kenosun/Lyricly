@@ -32,6 +32,15 @@
   --plain-lyrics-height: clamp(18rem, 40vh, 40rem);
 }
 
+main {
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow: hidden;
+  position: relative;
+  user-select: none;
+}
+
 body {
   background: var(--bg);
   color: var(--text-primary);
@@ -58,6 +67,7 @@ body {
   display: flex;
   align-items: flex-start;
   gap: var(--space-lg);
+  max-width: fit-content;
 
   padding-top: var(--space-lg);
   margin-bottom: var(--space-xl);
@@ -149,6 +159,11 @@ body {
 }
 .lyrics-wrapper::-webkit-scrollbar {
   display: none;
+}
+
+.lyrics-wrapper,
+.plain-lyrics {
+  user-select: text;
 }
 
 .synced-lyrics {

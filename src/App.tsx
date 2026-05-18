@@ -309,7 +309,13 @@ function App() {
   if (!media) return <main className="empty-state">Nothing is playing.</main>;
 
   return (
-    <main>
+    <main
+      onDoubleClick={(e) => {
+        if (e.target === e.currentTarget) {
+          toggleFullscreen();
+        }
+      }}
+    >
       <button className="fullscreen-btn" onClick={toggleFullscreen}>
         {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
       </button>
