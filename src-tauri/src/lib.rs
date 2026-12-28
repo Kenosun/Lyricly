@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 mod discord_rpc;
 mod fetch_lyrics;
+mod fetch_lyrics_translation;
 mod fetch_media_loop;
 mod fetch_position_loop;
 
@@ -34,6 +35,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             fetch_media_loop::fetch_media_loop,
             fetch_lyrics::fetch_lyrics,
+            fetch_lyrics_translation::fetch_lyrics_translation,
             fetch_position_loop::fetch_position_loop,
             discord_rpc::set_discord_rpc,
             discord_rpc::clear_discord_rpc

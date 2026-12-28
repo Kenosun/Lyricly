@@ -1,7 +1,9 @@
-import { LyricLine } from "./LyricLine";
+import { RichSyncLine } from "./RichSyncLine";
+import { TranslationStatus } from "./TranslationStatus";
 
 export interface LyricsResponse {
   // Metadata
+  commontrackId: number;
   title: string;
   artist: string;
   albumName: string;
@@ -11,9 +13,10 @@ export interface LyricsResponse {
 
   // Lyrics
   plainLyrics?: string;
-  syncedLyrics?: LyricLine[] | string;
+  syncedLyrics?: RichSyncLine[] | string;
 
   // Status
   synced: boolean;
   richsynced: boolean;
+  translationStatus: TranslationStatus[];
 }

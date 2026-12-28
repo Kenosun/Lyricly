@@ -3,15 +3,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { LyricLine } from "./types/LyricLine";
+import { RichSyncLine } from "./types/RichSyncLine";
 import { LyricsResponse } from "./types/LyricsResponse";
 import { Media } from "./types/Media";
 import { SubtitleLine } from "./types/SubtitleLine";
+import { TranslationStatus } from "./types/TranslationStatus";
 import { formatLyrics } from "./utils/formatLyrics";
 import { updateDiscordRPC } from "./utils/updateDiscordRPC";
 import { getColor } from "colorthief";
-import { Maximize, Minimize } from "lucide-react";
+import { Maximize, Minimize, Languages } from "lucide-react";
 import { getLineMs } from "./utils/getLineMs";
+import { TranslationResponse } from "./types/TranslationResponse";
+import { synchronizeTranslation } from "./utils/synchronizeTranslation";
+import { getLanguageName } from "./utils/getLanguageName";
 
 function App() {
   // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -21,13 +25,23 @@ function App() {
   const [media, setMedia] = useState<Media | null>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
   const [lyricsResult, setLyricsResult] = useState<LyricsResponse | null>(null);
+  const [originalSyncedLyrics, setOriginalSyncedLyrics] = useState<
+    (RichSyncLine | SubtitleLine)[]
+  >([]);
   const [syncedLyrics, setSyncedLyrics] = useState<
-    (LyricLine | SubtitleLine)[]
+    (RichSyncLine | SubtitleLine)[]
   >([]);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [currentPosition, setCurrentPosition] = useState<number>(0);
   const [precisePosition, setPrecisePosition] = useState(0);
+
+  const [translationStatuses, setTranslationStatuses] = useState<
+    TranslationStatus[]
+  >([]);
+  const [activeLanguage, setActiveLanguage] = useState<string | null>(null);
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const [translatedLines, setTranslatedLines] = useState<any[]>([]);
 
   const activeLineRef = useRef<HTMLDivElement>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
@@ -56,6 +70,28 @@ function App() {
     return -1;
   }, [syncedLyrics, precisePosition]);
 
+  // Map original lyrics to translations
+  const translationMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!translatedLines || translatedLines.length === 0) return map;
+
+    translatedLines.forEach((line) => {
+      if (line.matched_line && line.description) {
+        map.set(line.matched_line.trim().toLowerCase(), line.description);
+      }
+    });
+    return map;
+  }, [translatedLines]);
+
+  // Sort the available translation languages alphabetically
+  const sortedTranslationStatuses = useMemo(() => {
+    return [...translationStatuses].sort((a, b) => {
+      const nameA = getLanguageName(a.to);
+      const nameB = getLanguageName(b.to);
+      return nameA.localeCompare(nameB);
+    });
+  }, [translationStatuses]);
+
   const toggleFullscreen = async () => {
     const state = await window.isFullscreen();
     await window.setFullscreen(!state);
@@ -75,7 +111,79 @@ function App() {
     docStyle.setProperty("--accent", `hsl(${h}, ${s}%, 90%)`);
   };
 
-  // Tauri event listeners
+  const processSyncedLyrics = (result: LyricsResponse) => {
+    if (!result?.synced) return [];
+
+    let parsedLyrics =
+      typeof result.syncedLyrics === "string"
+        ? JSON.parse(result.syncedLyrics)
+        : result.syncedLyrics;
+
+    let processedLyrics: (RichSyncLine | SubtitleLine)[] = [];
+
+    // add an empty line on gaps > 5 seconds
+    if (result.richsynced) {
+      const THRESHOLD_MS = 5000; // 5 seconds in milliseconds
+
+      for (let i = 0; i < parsedLyrics.length; i++) {
+        const currentLine = parsedLyrics[i];
+
+        if (i > 0) {
+          const prevLine = parsedLyrics[i - 1];
+          const prevEnd =
+            "te" in prevLine ? prevLine.te * 1000 : getLineMs(prevLine);
+          const currentStart = getLineMs(currentLine);
+
+          // if the gap is larger than the threshold, add an empty line
+          if (currentStart - prevEnd > THRESHOLD_MS) {
+            processedLyrics.push({
+              ts: prevEnd / 1000 + 2,
+              te: currentStart / 1000,
+              text: "",
+              time: { total: prevEnd / 1000 },
+            } as any);
+          }
+        }
+        processedLyrics.push(currentLine);
+      }
+    } else {
+      processedLyrics = parsedLyrics;
+    }
+    return processedLyrics;
+  };
+
+  const handleLanguageSelect = async (lang: string | null) => {
+    if (!media) return;
+    setLoading(true);
+    setIsDropdownOpen(false);
+
+    if (lang === null) {
+      // fallback to original layout
+      setActiveLanguage(null);
+      setTranslatedLines([]);
+      setSyncedLyrics(originalSyncedLyrics);
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await invoke<TranslationResponse>(
+        "fetch_lyrics_translation",
+        {
+          commontrackId: lyricsResult?.commontrackId,
+          language: lang,
+        },
+      );
+      setTranslatedLines(result.lines);
+      console.log(result.lines);
+      setActiveLanguage(getLanguageName(lang));
+    } catch (err) {
+      console.error(`Failed to execute language shift:`, err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Tauri event listeners setup
   useEffect(() => {
     let active = true;
     const unlistenCleanups: (() => void)[] = [];
@@ -88,6 +196,7 @@ function App() {
 
         // listen for the events the loops will emit
         const unlistenMedia = await listen<Media>("update_media", (event) => {
+          if (!active) return;
           setMedia((prev) => {
             if (
               prev?.title === event.payload.title &&
@@ -99,15 +208,16 @@ function App() {
             return event.payload;
           });
         });
-        if (active) unlistenCleanups.push(unlistenMedia);
+        unlistenCleanups.push(unlistenMedia);
 
         const unlistenPosition = await listen<number>(
           "update_position",
           (event) => {
+            if (!active) return;
             setCurrentPosition(event.payload);
           },
         );
-        if (active) unlistenCleanups.push(unlistenPosition);
+        unlistenCleanups.push(unlistenPosition);
       } catch (err) {
         console.error("Failed to setup Tauri event listeners:", err);
       }
@@ -129,7 +239,11 @@ function App() {
     // reset everything
     setLoading(true);
     setLyricsResult(null);
+    setOriginalSyncedLyrics([]);
     setSyncedLyrics([]);
+    setTranslationStatuses([]);
+    setActiveLanguage(null);
+    setTranslatedLines([]);
     prevActiveLineRef.current = -1;
     lyricsContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -165,46 +279,14 @@ function App() {
         // if the user skipped to another song, abort
         if (!active) return;
 
+        const processed = processSyncedLyrics(result);
+
         setLyricsResult(result);
-
-        if (result?.synced) {
-          let parsedLyrics =
-            typeof result.syncedLyrics === "string"
-              ? JSON.parse(result.syncedLyrics)
-              : result.syncedLyrics;
-
-          let processedLyrics: (LyricLine | SubtitleLine)[] = [];
-
-          // add an empty line on gaps > 5 seconds
-          if (result.richsynced) {
-            const THRESHOLD_MS = 5000; // 5 seconds in milliseconds
-
-            for (let i = 0; i < parsedLyrics.length; i++) {
-              const currentLine = parsedLyrics[i];
-
-              if (i > 0) {
-                const prevLine = parsedLyrics[i - 1];
-                const prevEnd =
-                  "te" in prevLine ? prevLine.te * 1000 : getLineMs(prevLine);
-                const currentStart = getLineMs(currentLine);
-
-                // if the gap is larger than the threshold, add an empty line
-                if (currentStart - prevEnd > THRESHOLD_MS) {
-                  processedLyrics.push({
-                    ts: prevEnd / 1000 + 2,
-                    te: currentStart / 1000,
-                    text: "",
-                    time: { total: prevEnd / 1000 },
-                  } as any);
-                }
-              }
-              processedLyrics.push(currentLine);
-            }
-          } else {
-            processedLyrics = parsedLyrics;
-          }
-          setSyncedLyrics(processedLyrics);
-        }
+        setSyncedLyrics(processed);
+        setOriginalSyncedLyrics(processed);
+        setTranslationStatuses(
+          result.translationStatus.filter((status) => status.perc > 0) || [],
+        );
       } catch (err) {
         console.error("Lyrics fetch failed:", err);
         if (active) setLyricsResult(null);
@@ -245,10 +327,16 @@ function App() {
     if (lyricsResult.synced) {
       // only run while the music is actually playing
       frameId = requestAnimationFrame(sync);
+    } else {
+      setPrecisePosition(currentPosition);
     }
 
-    return () => cancelAnimationFrame(frameId);
-  }, [currentPosition, lyricsResult]);
+    return () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+    };
+  }, [currentPosition, lyricsResult?.synced]);
 
   // Handle scrolling
   useEffect(() => {
@@ -316,6 +404,59 @@ function App() {
         }
       }}
     >
+      <div className="top-controls">
+        {translationStatuses.length > 0 && (
+          <div className="translation-selector">
+            <button
+              className="translation-btn"
+              onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+              title="Translations Status"
+            >
+              <Languages size={18} />
+              <span>{activeLanguage ? activeLanguage : "Original"}</span>
+            </button>
+
+            {isDropdownOpen && (
+              <div className="translation-dropdown">
+                <div
+                  className={`dropdown-item ${!activeLanguage ? "active" : ""}`}
+                  onClick={() => {
+                    setActiveLanguage(null);
+                    setTranslatedLines([]);
+                    setIsDropdownOpen(false);
+                    // Re-trigger core lyrics fetch to restore default mix
+                    invoke<LyricsResponse>("fetch_lyrics", {
+                      artist: media.artist,
+                      title: media.title,
+                      duration: media.duration,
+                    }).then((res) => {
+                      setLyricsResult(res);
+                      setSyncedLyrics(processSyncedLyrics(res));
+                    });
+                  }}
+                >
+                  Original Lyrics
+                </div>
+                {sortedTranslationStatuses.map((status) => (
+                  <div
+                    key={status.to}
+                    className={`dropdown-item ${activeLanguage === status.to ? "active" : ""}`}
+                    onClick={() => handleLanguageSelect(status.to)}
+                  >
+                    <span className="lang-code">
+                      {getLanguageName(status.to)}
+                    </span>
+                    <span className="lang-perc">
+                      ({Math.round(status.perc * 100)}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <button className="fullscreen-btn" onClick={toggleFullscreen}>
         {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
       </button>
@@ -353,8 +494,11 @@ function App() {
               const lineKey =
                 "ts" in line ? line.ts : line.time.total * 1000 + index;
               const rawText =
-                "text" in line ? line.text : (line as any).lyric || "";
+                "text" in line ? line.text : (line as any).x || "";
               const lyricText = rawText.trim() === "" ? "♪" : rawText;
+              const lineTranslation = translationMap.get(
+                lyricText.trim().toLowerCase(),
+              );
 
               return (
                 <div
@@ -365,11 +509,23 @@ function App() {
                   {lyricsResult.richsynced && "l" in line ? (
                     // richsynced lyrics: word-by-word highlight
                     (() => {
-                      const totalWords = line.l.length;
+                      let wordsToRender: any[] = [];
+
+                      if (lineTranslation) {
+                        wordsToRender = synchronizeTranslation(
+                          line.l,
+                          lineTranslation,
+                        );
+                      } else {
+                        // fallback to original layout if no translation exists
+                        wordsToRender = line.l;
+                      }
+
+                      const totalWords = wordsToRender.length;
 
                       const renderWord = (word: any, wIdx: number) => {
                         const wordStart = (line.ts + word.o) * 1000;
-                        const nextWord = line.l[wIdx + 1];
+                        const nextWord = wordsToRender[wIdx + 1];
                         const wordEnd = nextWord
                           ? (line.ts + nextWord.o) * 1000
                           : line.te * 1000;
@@ -403,14 +559,17 @@ function App() {
 
                       // if the lyric line has 3 words or fewer, render them normally without nesting
                       if (totalWords <= 3) {
-                        return line.l.map((word, wIdx) =>
+                        return wordsToRender.map((word, wIdx) =>
                           renderWord(word, wIdx),
                         );
                       }
 
                       // split array into primary segment and final 3 elements
-                      const leadingWords = line.l.slice(0, totalWords - 3);
-                      const trailingWords = line.l.slice(totalWords - 3);
+                      const leadingWords = wordsToRender.slice(
+                        0,
+                        totalWords - 3,
+                      );
+                      const trailingWords = wordsToRender.slice(totalWords - 3);
 
                       return (
                         <>
@@ -432,7 +591,11 @@ function App() {
                     })()
                   ) : (
                     // subtitle lyrics: display whole line
-                    <span>{formatLyrics(lyricText)}</span>
+                    <span>
+                      {lineTranslation
+                        ? formatLyrics(lineTranslation)
+                        : formatLyrics(lyricText)}
+                    </span>
                   )}
                 </div>
               );

@@ -1,5 +1,5 @@
 use musixmatch_inofficial::{
-    models::{SortOrder, SubtitleFormat, TrackId},
+    models::{SortOrder, SubtitleFormat, TrackId, TrackLyricsTranslationStatus},
     MusixmatchBuilder,
 };
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct LyricsResponse {
     // Metadata
+    #[serde(default)]
+    pub commontrack_id: u64,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -32,6 +34,8 @@ pub struct LyricsResponse {
     pub synced: bool,
     #[serde(default)]
     pub richsynced: bool,
+    #[serde(default)]
+    pub translation_status: Vec<TrackLyricsTranslationStatus>,
 }
 
 #[tauri::command(async)]
@@ -55,7 +59,14 @@ pub async fn fetch_lyrics(
     let track = response.first().ok_or(())?;
     let commontrack_id = TrackId::Commontrack(track.commontrack_id);
 
+    let exact_track = client
+        .track(commontrack_id.clone(), true, false, false)
+        .await
+        .map_err(|_| ())?;
+    let translation_status = exact_track.track_lyrics_translation_status;
+
     let mut lyrics_res = LyricsResponse {
+        commontrack_id: track.commontrack_id,
         title: track.track_name.clone(),
         artist: track.artist_name.clone(),
         album_name: track.album_name.clone(),
@@ -74,6 +85,7 @@ pub async fn fetch_lyrics(
             .or(track.album_coverart_350x350.as_ref())
             .or(track.album_coverart_100x100.as_ref())
             .cloned(),
+        translation_status: translation_status,
         ..Default::default()
     };
 
