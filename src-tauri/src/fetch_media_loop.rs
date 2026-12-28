@@ -44,6 +44,7 @@ pub fn fetch_media_loop(app: tauri::AppHandle) {
             };
 
             let mut last_media = String::new();
+            let mut last_duration: Option<f64> = None;
 
             loop {
                 // get current media
@@ -91,9 +92,10 @@ pub fn fetch_media_loop(app: tauri::AppHandle) {
                                     as f64
                                     / 10_000.0;
 
-                                // emit only if media changed
-                                if current_media != last_media {
+                                // emit when media or duration changes
+                                if current_media != last_media || last_duration != Some(duration) {
                                     last_media = current_media.clone();
+                                    last_duration = Some(duration);
                                     let _ = app.emit(
                                         media_event,
                                         Track {

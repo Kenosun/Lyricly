@@ -50,7 +50,7 @@ pub async fn fetch_lyrics(
 
     let response = client
         .track_search()
-        .q_track_artist(&search_query)
+        .q_track_artist(&search_query.trim())
         .s_track_rating(SortOrder::Desc)
         .send(1, 1)
         .await
