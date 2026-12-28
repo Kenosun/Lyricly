@@ -16,6 +16,7 @@ import { getLineMs } from "./utils/getLineMs";
 import { TranslationResponse } from "./types/TranslationResponse";
 import { synchronizeTranslation } from "./utils/synchronizeTranslation";
 import { getLanguageName } from "./utils/getLanguageName";
+import { normalizeSongTitle } from "./utils/normalizeSongTitle";
 
 function App() {
   // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -280,6 +281,12 @@ function App() {
       return;
     }
 
+    const fixedTitle = normalizeSongTitle(media.title);
+    const fixedArtist = media.artist
+      .normalize("NFKC")
+      .replace(/\s+/g, " ")
+      .trim();
+
     setCurrentPosition(media.position);
 
     // update thumbnail
@@ -296,7 +303,8 @@ function App() {
     // fetch lyrics
     const fetchLyrics = async () => {
       try {
-        const result = await invoke<LyricsResponse>("fetch_lyrics", {
+        // fetch lyrics using original artist and title
+        let result = await invoke<LyricsResponse | null>("fetch_lyrics", {
           artist: media.artist,
           title: media.title,
           duration: media.duration,
@@ -304,6 +312,35 @@ function App() {
 
         // if the user skipped to another song, abort
         if (!active || requestId !== translationRequestRef.current) return;
+
+        // fetch lyrics using fixed artist and title
+        if (!result) {
+          result = await invoke<LyricsResponse | null>("fetch_lyrics", {
+            artist: fixedArtist,
+            title: fixedTitle,
+            duration: media.duration,
+          });
+        }
+
+        // if the user skipped to another song, abort
+        if (!active || requestId !== translationRequestRef.current) return;
+
+        // fetch lyrics using only the fixed title
+        if (!result) {
+          result = await invoke<LyricsResponse | null>("fetch_lyrics", {
+            artist: "",
+            title: fixedTitle,
+            duration: media.duration,
+          });
+        }
+
+        // if the user skipped to another song, abort
+        if (!active || requestId !== translationRequestRef.current) return;
+
+        if (!result) {
+          setLyricsResult(null);
+          return;
+        }
 
         const processed = processSyncedLyrics(result);
 

@@ -56,7 +56,9 @@ pub async fn fetch_lyrics(
         .await
         .map_err(|_| ())?;
 
-    let track = response.first().ok_or(())?;
+    let Some(track) = response.first() else {
+        return Ok(None);
+    };
     let commontrack_id = TrackId::Commontrack(track.commontrack_id);
 
     let exact_track = client
