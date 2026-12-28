@@ -40,6 +40,9 @@ function App() {
     TranslationStatus[]
   >([]);
   const [activeLanguage, setActiveLanguage] = useState<string | null>(null);
+  const [preferredLanguage, setPreferredLanguage] = useState<string | null>(
+    () => localStorage.getItem("preferredTranslationLanguage"),
+  );
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   const [translatedLines, setTranslatedLines] = useState<any[]>([]);
 
@@ -47,6 +50,8 @@ function App() {
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const prevActiveLineRef = useRef<number>(-1);
   const prevPositionRef = useRef<number>(0);
+  const preferredLanguageRef = useRef(preferredLanguage);
+  const translationRequestRef = useRef(0);
 
   // Find active line using binary search
   const activeLineIndex = useMemo(() => {
@@ -154,17 +159,23 @@ function App() {
 
   const handleLanguageSelect = async (lang: string | null) => {
     if (!media) return;
-    setLoading(true);
     setIsDropdownOpen(false);
+    preferredLanguageRef.current = lang;
+    setPreferredLanguage(lang);
+    const requestId = ++translationRequestRef.current;
 
     if (lang === null) {
-      // fallback to original layout
       setActiveLanguage(null);
       setTranslatedLines([]);
       setSyncedLyrics(originalSyncedLyrics);
+      setLoading(false);
       return;
     }
+
     setLoading(true);
+    setActiveLanguage(null);
+    setTranslatedLines([]);
+    setSyncedLyrics(originalSyncedLyrics);
     try {
       const result = await invoke<TranslationResponse>(
         "fetch_lyrics_translation",
@@ -173,15 +184,29 @@ function App() {
           language: lang,
         },
       );
-      setTranslatedLines(result.lines);
-      console.log(result.lines);
-      setActiveLanguage(getLanguageName(lang));
+      if (requestId !== translationRequestRef.current) return;
+
+      if (result.lines?.length) {
+        setTranslatedLines(result.lines);
+        setActiveLanguage(lang);
+      }
     } catch (err) {
       console.error(`Failed to execute language shift:`, err);
     } finally {
-      setLoading(false);
+      if (requestId === translationRequestRef.current) {
+        setLoading(false);
+      }
     }
   };
+
+  // Save preferred language in localStorage
+  useEffect(() => {
+    if (preferredLanguage) {
+      localStorage.setItem("preferredTranslationLanguage", preferredLanguage);
+    } else {
+      localStorage.removeItem("preferredTranslationLanguage");
+    }
+  }, [preferredLanguage]);
 
   // Tauri event listeners setup
   useEffect(() => {
@@ -235,6 +260,7 @@ function App() {
   useEffect(() => {
     // ignore flag for async race conditions
     let active = true;
+    const requestId = ++translationRequestRef.current;
 
     // reset everything
     setLoading(true);
@@ -277,21 +303,47 @@ function App() {
         });
 
         // if the user skipped to another song, abort
-        if (!active) return;
+        if (!active || requestId !== translationRequestRef.current) return;
 
         const processed = processSyncedLyrics(result);
 
         setLyricsResult(result);
         setSyncedLyrics(processed);
         setOriginalSyncedLyrics(processed);
-        setTranslationStatuses(
-          result.translationStatus.filter((status) => status.perc > 0) || [],
+        const availableTranslations = result.translationStatus.filter(
+          (status) => status.perc > 0,
         );
+        setTranslationStatuses(availableTranslations);
+
+        const language = preferredLanguageRef.current;
+        if (
+          language &&
+          availableTranslations.some((status) => status.to === language)
+        ) {
+          try {
+            const translation = await invoke<TranslationResponse>(
+              "fetch_lyrics_translation",
+              {
+                commontrackId: result.commontrackId,
+                language,
+              },
+            );
+            if (!active || requestId !== translationRequestRef.current) return;
+            if (translation.lines?.length) {
+              setTranslatedLines(translation.lines);
+              setActiveLanguage(language);
+            }
+          } catch (err) {
+            console.error("Failed to fetch saved lyrics translation:", err);
+          }
+        }
       } catch (err) {
         console.error("Lyrics fetch failed:", err);
         if (active) setLyricsResult(null);
       } finally {
-        if (active) setLoading(false);
+        if (active && requestId === translationRequestRef.current) {
+          setLoading(false);
+        }
       }
     };
 
@@ -413,34 +465,23 @@ function App() {
               title="Translations Status"
             >
               <Languages size={18} />
-              <span>{activeLanguage ? activeLanguage : "Original"}</span>
+              <span>
+                {activeLanguage ? getLanguageName(activeLanguage) : "Original"}
+              </span>
             </button>
 
             {isDropdownOpen && (
               <div className="translation-dropdown">
                 <div
-                  className={`dropdown-item ${!activeLanguage ? "active" : ""}`}
-                  onClick={() => {
-                    setActiveLanguage(null);
-                    setTranslatedLines([]);
-                    setIsDropdownOpen(false);
-                    // Re-trigger core lyrics fetch to restore default mix
-                    invoke<LyricsResponse>("fetch_lyrics", {
-                      artist: media.artist,
-                      title: media.title,
-                      duration: media.duration,
-                    }).then((res) => {
-                      setLyricsResult(res);
-                      setSyncedLyrics(processSyncedLyrics(res));
-                    });
-                  }}
+                  className={`dropdown-item ${!preferredLanguage ? "active" : ""}`}
+                  onClick={() => handleLanguageSelect(null)}
                 >
                   Original Lyrics
                 </div>
                 {sortedTranslationStatuses.map((status) => (
                   <div
                     key={status.to}
-                    className={`dropdown-item ${activeLanguage === status.to ? "active" : ""}`}
+                    className={`dropdown-item ${preferredLanguage === status.to ? "active" : ""}`}
                     onClick={() => handleLanguageSelect(status.to)}
                   >
                     <span className="lang-code">
