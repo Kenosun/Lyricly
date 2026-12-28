@@ -224,11 +224,11 @@ function App() {
         const unlistenMedia = await listen<Media>("update_media", (event) => {
           if (!active) return;
           setMedia((prev) => {
-            if (
+            const sameMedia =
               prev?.title === event.payload.title &&
               prev?.artist === event.payload.artist &&
-              prev?.album === event.payload.album
-            ) {
+              prev?.album === event.payload.album;
+            if (sameMedia && prev?.duration === event.payload.duration) {
               return prev;
             }
             return event.payload;
@@ -281,11 +281,49 @@ function App() {
       return;
     }
 
-    const fixedTitle = normalizeSongTitle(media.title);
     const fixedArtist = media.artist
       .normalize("NFKC")
       .replace(/\s+/g, " ")
       .trim();
+    const escapedArtist = fixedArtist.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const titleWithoutArtist = media.title.normalize("NFKC").replace(
+      new RegExp(
+        `^${escapedArtist}(?=$|\\s|[-:|–—])\\s*(?:[-:|–—]\\s*)?`,
+        "i",
+      ),
+      "",
+    );
+    const normalizeOptions = [
+      { aggressive: true, preserveEdition: true },
+      { aggressive: false, preserveEdition: true },
+      { aggressive: true, preserveEdition: false },
+      { aggressive: false, preserveEdition: false },
+    ];
+    const normalizedTitles = [
+      ...new Set(
+        normalizeOptions
+          .map((options) => normalizeSongTitle(titleWithoutArtist, options))
+          .filter(Boolean),
+      ),
+    ];
+    const englishOnly = (value: string) =>
+      value.replace(/[^a-z0-9\s]/gi, " ").replace(/\s+/g, " ").trim();
+    const englishOnlyArtist = englishOnly(fixedArtist);
+    const englishOnlyTitles = [
+      ...new Set(
+        normalizedTitles
+          .map(englishOnly)
+          .filter((title) => title && !normalizedTitles.includes(title)),
+      ),
+    ];
+    const expectedTitles = new Set(
+      [...normalizedTitles, ...englishOnlyTitles].map((title) =>
+        normalizeSongTitle(title, {
+          aggressive: true,
+          preserveEdition: false,
+        }),
+      ),
+    );
 
     setCurrentPosition(media.position);
 
@@ -303,39 +341,48 @@ function App() {
     // fetch lyrics
     const fetchLyrics = async () => {
       try {
-        // fetch lyrics using original artist and title
-        let result = await invoke<LyricsResponse | null>("fetch_lyrics", {
-          artist: media.artist,
-          title: media.title,
-          duration: media.duration,
-        });
+        const searches = [
+          { artist: media.artist, title: media.title },
+          ...normalizedTitles.map((title) => ({ artist: fixedArtist, title })),
+          ...normalizedTitles.map((title) => ({ artist: "", title })),
+          ...englishOnlyTitles
+            .filter(() => englishOnlyArtist)
+            .map((title) => ({ artist: englishOnlyArtist, title })),
+          ...englishOnlyTitles.map((title) => ({ artist: "", title })),
+        ];
+        const searched = new Set<string>();
+        let result: LyricsResponse | null = null;
 
-        // if the user skipped to another song, abort
-        if (!active || requestId !== translationRequestRef.current) return;
+        for (const search of searches) {
+          const key = `${search.artist}\0${search.title}`;
+          if (searched.has(key)) continue;
+          searched.add(key);
 
-        // fetch lyrics using fixed artist and title
-        if (!result) {
-          result = await invoke<LyricsResponse | null>("fetch_lyrics", {
-            artist: fixedArtist,
-            title: fixedTitle,
+          console.log("[lyrics] searching:", {
+            ...search,
             duration: media.duration,
           });
-        }
 
-        // if the user skipped to another song, abort
-        if (!active || requestId !== translationRequestRef.current) return;
-
-        // fetch lyrics using only the fixed title
-        if (!result) {
-          result = await invoke<LyricsResponse | null>("fetch_lyrics", {
-            artist: "",
-            title: fixedTitle,
+          const candidate = await invoke<LyricsResponse | null>("fetch_lyrics", {
+            ...search,
             duration: media.duration,
           });
-        }
 
-        // if the user skipped to another song, abort
-        if (!active || requestId !== translationRequestRef.current) return;
+          if (!active || requestId !== translationRequestRef.current) return;
+          if (!candidate) continue;
+
+          const candidateTitle = normalizeSongTitle(candidate.title, {
+            aggressive: true,
+            preserveEdition: false,
+          });
+          if (!expectedTitles.has(candidateTitle)) {
+            console.warn("[lyrics] ignoring unmatched track:", candidate.title);
+            continue;
+          }
+
+          result = candidate;
+          break;
+        }
 
         if (!result) {
           setLyricsResult(null);
@@ -392,7 +439,7 @@ function App() {
         URL.revokeObjectURL(url);
       }
     };
-  }, [media?.title, media?.artist, media?.thumbnail]);
+  }, [media?.title, media?.artist, media?.thumbnail, media?.duration]);
 
   // Track position frame updates
   useEffect(() => {

@@ -7,7 +7,7 @@ const BRACKET_PAIRS: ReadonlyArray<[string, string]> = [
 ];
 
 const NOISE_WORDS =
-  /\b(?:official|music|performance|video|audio|visualizer|hd|hq|4k|feat|featuring|ft|m\s*\/\s*v|mv|lyrics|explicit|clean)\b/gi;
+  /\b(?:official|music|performance\s+(?:ver\.?|version)|performance|video|audio|visualizer|hd|hq|4k|feat|featuring|ft|m\s*\/\s*v|mv|lyrics|explicit|clean)\b/gi;
 
 const EDITION_PATTERN =
   /\b(?:remix|remaster(?:ed)?(?:\s*\d{2,4})?|live(?:\s+(?:at|in|from)\b.*)?|acoustic|unplugged|radio\s*edit|extended(?:\s+mix)?|club\s*mix|dub\s*mix|vip(?:\s*mix)?|instrumental|karaoke|sped\s*up|nightcore|slowed(?:\s*(?:and|&|\+)\s*reverb)?|reverb|demo|deluxe|version|ver\.?|edit|mix)\b/i;
@@ -113,7 +113,8 @@ export function normalizeSongTitle(
           /\b(?:feat\.?|featuring|ft\.?)\b.*$/i,
           "",
         );
-        const cleaned = cleanTokens(withoutFeat);
+        const cleaned = cleanTokens(withoutFeat.replace(NOISE_WORDS, " "));
+        NOISE_WORDS.lastIndex = 0;
         if (cleaned) parts.push(cleaned);
       } else if (!preserveEdition && !isPureNoise) {
         const cleaned = cleanTokens(inner);
